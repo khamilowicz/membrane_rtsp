@@ -308,11 +308,17 @@ defmodule Membrane.RTSP.Server.Logic do
       :UDP ->
         {:ok, {address, _port}} = :inet.peername(state.socket)
 
+        # Open per-stream sockets so each stream has a unique server_port in its SETUP
+        # response. Sharing one socket across streams causes duplicate server_port values,
+        # which confuses some RTSP clients (e.g. ffmpeg on Linux) into dropping one stream.
+        {:ok, rtp_socket} = :gen_udp.open(0, [:binary, active: false])
+        {:ok, rtcp_socket} = :gen_udp.open(0, [:binary, active: false])
+
         %{
           ssrc: ssrc,
           transport: :UDP,
-          rtp_socket: state.rtp_socket,
-          rtcp_socket: state.rtcp_socket,
+          rtp_socket: rtp_socket,
+          rtcp_socket: rtcp_socket,
           address: address,
           client_port: transport_opts[:parameters]["client_port"]
         }
@@ -406,12 +412,11 @@ defmodule Membrane.RTSP.Server.Logic do
   end
 
   defp close_open_ports(%State{} = state) do
-    state.incoming_media
-    |> Map.values()
+    (Map.values(state.incoming_media) ++ Map.values(state.configured_media))
     |> Enum.filter(&(&1.transport == :UDP))
-    |> Enum.each(fn in_media ->
-      :ok = :inet.close(in_media.rtp_socket)
-      :ok = :inet.close(in_media.rtcp_socket)
+    |> Enum.each(fn media ->
+      :ok = :inet.close(media.rtp_socket)
+      :ok = :inet.close(media.rtcp_socket)
     end)
   end
 end
